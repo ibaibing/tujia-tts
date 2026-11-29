@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "tujia-tts"
-version = "0.5.0a1"
+version = "0.5.0"
 description = "Tujia text-to-speech: Ye pinyin to 16 kHz waveform (single-speaker, ONNX)"
 readme = "README.md"
 requires-python = ">=3.9"

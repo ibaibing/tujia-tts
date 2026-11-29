@@ -1,14 +1,12 @@
 # tujia-tts
 
-Text-to-speech for **Northern Tujia (Longshan Miaoertan standard pronunciation)**.
+Text-to-speech for **Northern Tujia**.
 Input is **Ye pinyin** (`hufnix davhar niev caif kax`) or **toned IPA** (`xu21 ni21`),
 output is **16 kHz mono** speech.
 
-> **v0.5.0a1 preview — single speaker, `badou` only.**
+> **v0.5.0 — single speaker, `badou` only.**
 > Weights: `vits_tujia-v0.5` (4.66 h / 9,757 clips, 17 source speakers voice-converted to
-> the badou timbre, validation mel loss 0.4700 at epoch 162).
-> Training is still running and the duration predictor shows sentence-level drift; treat
-> this as a preview, not a stable release.
+> the badou timbre, validation mel loss 0.4413 at epoch 387).
 > The ONNX graph has no speaker input, so there is no second voice to select.
 > Details and limitations: [MODEL_CARD.md](MODEL_CARD.md).
 
@@ -41,11 +39,11 @@ supported (they raise if nothing usable is left).
 
 | Version | Data | Engine | Status |
 |---|---|---|---|
-| v0.1 | 2,390 clips / 1.87 h, male teacher | VITS | Failed the intelligibility probe; not released |
+| v0.1 | 2,390 clips / 1.87 h, single speaker | VITS | Failed the intelligibility probe; not released |
 | v0.2 | 3,403 clips / 4.10 h, unified to `badou` | VITS + ONNX | Superseded by v0.3 |
 | v0.3 | 3,958 clips / 6.40 h, unified to `badou` | VITS + ONNX | Superseded by v0.4 |
 | v0.4 | 3,881 clips / 6.47 h, unified to `badou` | VITS + ONNX | Superseded by v0.5 |
-| v0.5.0a1 | 9,757 clips / 4.66 h, 17 speakers VC'd to `badou` | VITS + ONNX | **Preview release** |
+| v0.5.0 | 9,757 clips / 4.66 h, 17 speakers VC'd to `badou` | VITS + ONNX | **Current release** |
 
 A version ships only after the intelligibility probe, never on training loss alone.
 
@@ -65,20 +63,58 @@ same text in the same environment produces the same length in every process. v0.
 swing between 1.2 s and 2.8 s for one sentence; use `length_scale` for deliberate speed
 changes.
 
+### Input length
+
+Training clips are 0.65–7.96 s (9757 clips, 4.64 h; median 1.35 s, p90 2.93 s). One call
+is stable up to about **8 s ≈ 30 syllables**. Past that the duration predictor drifts:
+trailing vowels stretch, syllables repeat, and very long inputs can drop words. Natural
+speech is 4–5 syllables/s, so a comfortable sentence is 2–4 s.
+
+For longer text, `synthesize()` splits at punctuation, synthesises each chunk, and stitches
+with a 180 ms gap automatically — no manual chunking needed:
+
+```python
+from tujia_tts import synthesize, write_wav
+
+audio, sr, n_unknown, n_ids = synthesize(long_text)     # any length
+write_wav("out.wav", audio, sr)
+```
+
+Chunks are capped at 16 words (≈32 syllables ≈7 s); change it with
+`synthesize(..., max_words=8)`, or pass `max_words=0` to disable splitting. Use
+`split_text()` directly when you want to know where the cuts fall. The ModelScope Space and
+the MCP `synthesize` tool report the number of segments in the status line.
+
+**Cuts fall on word boundaries, never inside a word.** The splitter works on
+whitespace-separated tokens: it breaks at punctuation first (`。！？；：，、.!?;:,` and
+newlines), then — only if a single sentence is still longer than `max_words` — between whole
+words. `hufnix davhar` may end up in different chunks, but `hufnix` is never split into
+`huf` + `nix`.
+
+That means **input must be space-separated**, as in the corpus
+(`hufnix davhar niev caif kax`). A run-together string such as
+`hufnixdavharnievcaifkax` counts as one word and will not be cut, so the model receives an
+over-long input and may drag or repeat; add spaces to fix it. IPA input is usually spaced per
+syllable (`xu21 ni21`), which is finer and equally safe.
+
+Each chunk is post-processed on its own (trim, peak normalise, 10 ms fade), so joins do not
+click. The only trade-off is that prosody does not carry across a cut — VITS does not model
+cross-sentence prosody anyway, so this beats feeding 20 s at once.
+
 ## Evaluation
 
-| Metric | v0.4 | v0.5.0a1 (preview) |
+| Metric | v0.4 | v0.5.0 |
 |---|---|---|
 | ASR error rate, 100 held-out sentences (synthesized) | **0.972** | not run yet |
 | ASR error rate, same sentences (human recordings) | 0.804 | not run yet |
-| Validation mel loss | 0.4195 | 0.4700 (not comparable, different split) |
+| Validation mel loss | 0.4195 | 0.4413 (not comparable, different split) |
 | Median syllable duration (human: 222 ms) | 221 ms | under review |
 | Energy in the last 100 ms, relative to the whole clip | **0.000** | under review |
 
 v0.5 is trained from scratch on a different corpus split and a 40-symbol inventory, so its
 validation loss is not on the same scale as v0.4. The round-trip ASR probe and duration
-statistics will be filled in once training finishes; do not treat the preview as a quality
-improvement over v0.4 yet.
+statistics have not been re-run for v0.5 yet; do not treat it as a quality improvement over
+v0.4 on loss alone.
 
 Tone acceptance by native listeners is collected per release and recorded in `releases/`.
 

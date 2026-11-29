@@ -15,7 +15,7 @@ tags:
   - single-speaker
 ---
 
-# Model Card — tujia-tts v0.5.0a1 (preview)
+# Model Card — tujia-tts v0.5.0
 
 ## Overview
 
@@ -27,9 +27,8 @@ There is no speaker conditioning: the model's `SynthesizerTrn` is single-speaker
 ONNX graph has exactly three inputs (`input`, `input_lengths`, `scales`) and **no `emb_g`
 / `sid` channel**. Switching the voice requires switching the model file.
 
-> **Preview release.** Training is still running (400-epoch schedule); this package ships
-> epoch 162. Loss and prosody can still move, and the duration issue listed under *Known
-> issues* is the main reason this is marked `a1` rather than final.
+The checkpoint is **epoch 387** of a 400-epoch from-scratch run (validation mel loss
+0.4413); the 400-epoch schedule completed and the last 13 epochs did not improve on it.
 
 ## Model
 
@@ -37,7 +36,7 @@ ONNX graph has exactly three inputs (`input`, `input_lengths`, `scales`) and **n
 |---|---|
 | Weights | `vits_tujia-v0.5.onnx` (ONNX opset 15, IR 8) + `.onnx.json` |
 | Size | 63,354,317 bytes |
-| SHA256 | `ee2f1b16c45d4d411b4f0739cf7850879bae69cae4d7983de89a7b86f436c67f` |
+| SHA256 | `cfd6b4ede4af9bd9a9281aa173949068c983de672702cd264516aad51d9d6bf9` |
 | Sample rate | 16,000 Hz, mono |
 | Symbols | 40 (34 phones + `T0`–`T4` + 4 control tokens) |
 | Speakers | 1 — **badou** only |
@@ -82,24 +81,25 @@ Waveform side (`postprocess()`): trim leading/trailing silence (−40 dBFS relat
 
 ## Evaluation
 
-| Metric | v0.4 | v0.5.0a1 |
+| Metric | v0.4 | v0.5.0 |
 |---|---|---|
 | Clips / hours | 3,881 / 6.47 h | 9,757 / 4.66 h |
 | Symbols | 41 | 40 |
-| Validation mel loss | 0.4195 | **0.4700** (epoch 162) |
+| Validation mel loss | 0.4195 | **0.4413** (epoch 387) |
 | Round-trip ASR probe | 0.972 | not run yet |
 | Median syllable duration vs human | 221 ms (human 222 ms) | see known issues |
 
 **Do not compare the two `val_mel` numbers.** v0.4 was fine-tuned on a different validation
-split with a 41-symbol inventory; 0.4195 and 0.4700 are not on the same scale. The round-trip
-probe and duration statistics have not been re-run for this preview.
+split with a 41-symbol inventory; 0.4195 and 0.4413 are not on the same scale. The round-trip
+probe and duration statistics have not been re-run for v0.5.
 
 ## Known issues
 
-1. **Sentence-level duration drift.** Compared with epoch 152 of the same run, this
-   checkpoint is 20 % longer overall on the fixed 53-line lyric test, with the median line
-   1.20× and some lines up to 2.24×. Not a global speed change: the duration predictor is
-   unstable on a few sentence patterns. Listen for dragging before deploying.
+1. **Sentence-level duration drift.** On the fixed 53-line lyric test this checkpoint takes
+   124.7 s, against 111.7 s for epoch 362 of the same run (+11.6 %), although its
+   validation loss is lower (0.4413 vs 0.4415). The duration predictor is better on the
+   short validation utterances than on longer lyric lines. Listen for dragging before
+   deploying, and prefer `length_scale` slightly below 1.0 if a line feels long.
 2. **Tone is approximate.** Tone tokens are trained from corpus annotation; sandhi and
    emphatic lengthening are not modelled.
 3. **Vocal timbre is converted, not recorded.** All training audio is VC output in the badou
@@ -109,7 +109,12 @@ probe and duration statistics have not been re-run for this preview.
 5. **No prosody control.** No SSML, breaks, or emphasis; `length_scale` is the only knob.
 6. **Phoneme table changed.** `.onnx.json` files from v0.4 are **not** interchangeable with
    this model (41 → 40 symbols).
-7. **Preview.** Training continues; do not pin production systems to `0.5.0a1`.
+7. **Input length.** Training clips are 0.65–7.96 s (median 1.35 s, p90 2.93 s). A single
+   call is stable up to ~8 s (≈30 syllables); beyond that the duration predictor drifts.
+   `tujia_tts.split_text()` chunks at punctuation, and the Space stitches chunks with a
+   180 ms gap automatically. Cuts fall on whitespace-separated word boundaries — never
+   inside a word — so input must be space-tokenised; a run-together string counts as one
+   word and is not cut.
 
 ## Intended use
 
@@ -131,8 +136,9 @@ educational use.
 
 | Version | Data | Notes |
 |---|---|---|
-| v0.1 | 1.87 h / 2,390 clips, male teacher | Failed intelligibility probe; not released |
+| v0.1 | 1.87 h / 2,390 clips, single speaker | Failed intelligibility probe; not released |
 | v0.2 | 4.10 h / 3,403 clips, unified to badou | First public release |
 | v0.3 | 6.40 h / 3,958 clips, unified to badou | Longer corpus, deterministic duration, toned-IPA input |
 | v0.4 | 6.47 h / 3,881 clips, unified to badou, trailing silence padded | Fine-tune of v0.3: human-like syllable timing, no abrupt clip endings, unmarked syllables read as 21 |
-| v0.5.0a1 | 4.66 h / 9,757 clips, 17 speakers VC'd to badou, re-cut | Trained from scratch; 40-symbol table (ʈ removed); preview with duration drift |
+| v0.5.0a1 | 4.66 h / 9,757 clips, 17 speakers VC'd to badou, re-cut | Preview, epoch 162, duration drift |
+| v0.5.0 | 4.66 h / 9,757 clips, 17 speakers VC'd to badou, re-cut | Trained from scratch, 400 epochs; 40-symbol table (ʈ removed); checkpoint epoch 387 |

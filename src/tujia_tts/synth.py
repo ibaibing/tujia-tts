@@ -27,9 +27,9 @@ import numpy as np
 import onnxruntime as ort
 
 try:                       # imported as part of the tujia_tts package
-    from .frontend import to_ids, tokenize
+    from .frontend import MAX_WORDS_PER_CHUNK, split_text, to_ids, tokenize
 except ImportError:        # run directly: python3 synth.py
-    from frontend import to_ids, tokenize
+    from frontend import MAX_WORDS_PER_CHUNK, split_text, to_ids, tokenize
 
 _CJK_RE = re.compile(r"[\u3400-\u9fff]")
 
@@ -93,12 +93,21 @@ def postprocess(audio, sr, do_trim=True, target_dbfs=TARGET_DBFS, fade_ms=FADE_M
     return x
 
 
+CHUNK_GAP_S = 0.18      # silence between chunks (a breath-like pause)
+
+
 def synthesize(text, onnx_path=DEFAULT_ONNX, voice_path=DEFAULT_VOICE,
                length_scale=None, noise_scale=None, noise_w=None,
-               do_postprocess=True, target_dbfs=TARGET_DBFS, notation="auto"):
+               do_postprocess=True, target_dbfs=TARGET_DBFS, notation="auto",
+               max_words=None):
     """Ye pinyin or toned IPA -> (float waveform, sample rate, n_unknown, n_ids).
 
     ``notation``: ``"ye"`` / ``"ipa"`` / ``"auto"`` (default: detect by character).
+
+    Long text is split at punctuation (each chunk at most ``max_words`` words,
+    default 16 ≈ 32 syllables ≈ 7 s, the range the model was trained on) and
+    stitched with a 180 ms gap. Pass ``max_words=0`` to send the text as one
+    chunk, e.g. when it is known to be short.
     """
     with open(voice_path, encoding="utf-8") as f:
         cfg = json.load(f)
@@ -106,34 +115,56 @@ def synthesize(text, onnx_path=DEFAULT_ONNX, voice_path=DEFAULT_VOICE,
     sr = int(cfg["audio"]["sample_rate"])
     infer = cfg.get("inference") or {}
 
-    tokens, n_bad = tokenize(text, notation=notation, id_map=id_map)
-    # Symbols missing from the phoneme table (older inventories, stray
-    # characters) are dropped and counted; otherwise to_ids would raise KeyError
-    # and abort the whole synthesis.
-    kept = [t for t in tokens if t in id_map]
-    n_bad += len(tokens) - len(kept)
-    # Chinese characters are stripped by the text cleanup (they are not Ye
-    # spelling); count them so "unknown: 0" cannot mislead.
-    n_bad += len(_CJK_RE.findall(str(text)))
-    if not [t for t in kept if t != " "]:
-        raise ValueError("no usable phonemes: input must be Ye pinyin "
-                         "(e.g. af gov diex caf) or toned IPA (e.g. a35 ko53); "
-                         "Chinese characters, digits and punctuation are ignored")
-    ids = to_ids(kept, id_map)
+    chunks = [str(text or "")]
+    if max_words != 0:
+        limit = MAX_WORDS_PER_CHUNK if max_words is None else int(max_words)
+        chunks = split_text(text, limit) or chunks
 
     sess = ort.InferenceSession(onnx_path, providers=["CPUExecutionProvider"])
-    x = np.asarray([ids], dtype=np.int64)
-    x_len = np.asarray([len(ids)], dtype=np.int64)
     scales = np.asarray([
         float(infer.get("noise_scale", 0.667) if noise_scale is None else noise_scale),
         float(infer.get("length_scale", 1.0) if length_scale is None else length_scale),
         float(infer.get("noise_w", 0.8) if noise_w is None else noise_w),
     ], dtype=np.float32)
-    audio = sess.run(None, {"input": x, "input_lengths": x_len, "scales": scales})[0]
-    audio = np.asarray(audio, dtype=np.float32).reshape(-1)
-    if do_postprocess:
-        audio = postprocess(audio, sr, target_dbfs=target_dbfs)
-    return audio, sr, n_bad, len(ids)
+
+    waves, n_bad, n_ids = [], 0, 0
+    for chunk in chunks:
+        tokens, nb = tokenize(chunk, notation=notation, id_map=id_map)
+        # Symbols missing from the phoneme table (older inventories, stray
+        # characters) are dropped and counted; otherwise to_ids would raise
+        # KeyError and abort the whole synthesis.
+        kept = [t for t in tokens if t in id_map]
+        nb += len(tokens) - len(kept)
+        # Chinese characters are stripped by the text cleanup (they are not Ye
+        # spelling); count them so "unknown: 0" cannot mislead.
+        nb += len(_CJK_RE.findall(chunk))
+        n_bad += nb
+        if not [t for t in kept if t != " "]:
+            continue
+        ids = to_ids(kept, id_map)
+        x = np.asarray([ids], dtype=np.int64)
+        x_len = np.asarray([len(ids)], dtype=np.int64)
+        audio = sess.run(None, {"input": x, "input_lengths": x_len, "scales": scales})[0]
+        audio = np.asarray(audio, dtype=np.float32).reshape(-1)
+        if do_postprocess:
+            audio = postprocess(audio, sr, target_dbfs=target_dbfs)
+        waves.append(audio)
+        n_ids += len(ids)
+
+    if not waves:
+        raise ValueError("no usable phonemes: input must be Ye pinyin "
+                         "(e.g. af gov diex caf) or toned IPA (e.g. a35 ko53); "
+                         "Chinese characters, digits and punctuation are ignored")
+    if len(waves) == 1:
+        return waves[0], sr, n_bad, n_ids
+
+    gap = np.zeros(int(CHUNK_GAP_S * sr), dtype=np.float32)
+    parts = []
+    for i, w in enumerate(waves):
+        if i:
+            parts.append(gap)
+        parts.append(w)
+    return np.concatenate(parts), sr, n_bad, n_ids
 
 
 def write_wav(path, audio, sr):
@@ -163,11 +194,15 @@ def main():
                     help="keep leading/trailing silence")
     ap.add_argument("--target-dbfs", type=float, default=TARGET_DBFS,
                     help="peak normalisation target (default -1 dBFS)")
+    ap.add_argument("--max-words", type=int, default=None,
+                    help="split long text into chunks of at most N words "
+                         "(default 16 ≈ 7 s; 0 disables splitting)")
     a = ap.parse_args()
 
     audio, sr, n_bad, n_ids = synthesize(
         a.text, a.onnx, a.voice, a.length_scale, a.noise_scale, a.noise_w,
-        do_postprocess=not a.no_trim, target_dbfs=a.target_dbfs, notation=a.notation)
+        do_postprocess=not a.no_trim, target_dbfs=a.target_dbfs, notation=a.notation,
+        max_words=a.max_words)
     write_wav(a.out, audio, sr)
     peak = 20 * np.log10(max(1e-9, float(np.max(np.abs(audio)))))
     print("text   :", a.text)

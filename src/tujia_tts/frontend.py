@@ -50,6 +50,40 @@ CHAO_LETTERS = {"˥": "5", "˦": "4", "˧": "3", "˨": "2", "˩": "1"}
 IPA_ONLY = set("ɕɣɿʈʂʰɛɤɲŋãẽĩũõəɨʧʤʦʣɔɪʊʏɯ")
 
 
+# 单次合成的安全长度。训练样本 0.65–7.96 s（中位 1.35 s、p90 2.93 s），
+# 超过约 8 s 后时长预测开始漂移：句尾拖长、音节重复、甚至跳字。
+# Ye 拼音一个词通常 1–3 个音节，故 16 词 ≈ 32 音节 ≈ 7 秒，取作保守上限。
+MAX_WORDS_PER_CHUNK = 16
+
+_SENTENCE_SPLIT = re.compile(r'(?<=[。！？；：，、.!?;:,])|(?<=\n)')
+
+
+def split_text(text: str, max_words: int = MAX_WORDS_PER_CHUNK) -> list[str]:
+    """把长文本切成适合单次合成的片段，每段不超过 ``max_words`` 个词。
+
+    模型只在 8 秒以内的片段上训练过，一次性喂入上百个音节会导致时长预测失准。
+    切分优先落在标点或换行处；某一句本身超长时再按词均匀切开。
+
+    用法：逐段调用 :func:`synthesize`，段间插 150–250 ms 静音后拼接。
+    """
+    s = str(text or "").strip()
+    if not s:
+        return []
+    out: list[str] = []
+    for sent in (p.strip() for p in _SENTENCE_SPLIT.split(s)):
+        # 标点只用来定位切分点；模型不消费标点，留着会被记成未识别符号
+        sent = sent.strip(" \t\n。！？；：，、.!?;:,")
+        if not sent:
+            continue
+        words = sent.split()
+        if len(words) <= max_words:
+            out.append(sent)
+            continue
+        for i in range(0, len(words), max_words):
+            out.append(" ".join(words[i:i + max_words]))
+    return out
+
+
 def detect_notation(text: str) -> str:
     """Guess whether the input is IPA or Ye pinyin."""
     t = str(text)

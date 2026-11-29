@@ -40,7 +40,7 @@ if hasattr(_gr_blocks.Blocks, "get_api_info"):
 
     _gr_blocks.Blocks.get_api_info = _safe_api_info
 
-from tujia_tts import synthesize as tts_synthesize, write_wav  # noqa: E402
+from tujia_tts import split_text, synthesize as tts_synthesize, write_wav  # noqa: E402
 
 EXAMPLES = [
     ["hufnix davhar niev caif kax", "你好吗"],
@@ -67,7 +67,7 @@ footer { display: none !important; }
 
 
 def _fmt(text: str, notation: str, length_scale: float):
-    """Synthesize one utterance and return (wav path, status markdown)."""
+    """Synthesize one utterance; the library splits and stitches long text."""
     text = (text or "").strip()
     if not text:
         return None, "请输入 Ye 拼音或带调 IPA。"
@@ -84,8 +84,10 @@ def _fmt(text: str, notation: str, length_scale: float):
     write_wav(path, audio, sr)
 
     dur = len(audio) / sr
+    n_chunks = len(split_text(text)) or 1
     flag = "" if n_unknown == 0 else f" · **{n_unknown} 个音节未识别**"
-    return path, f"`{n_ids}` 个 id · {dur:.2f} 秒 · 16 kHz{flag}"
+    seg = "" if n_chunks == 1 else f" · 自动切分为 **{n_chunks}** 段"
+    return path, f"`{n_ids}` 个 id · {dur:.2f} 秒 · 16 kHz{seg}{flag}"
 
 
 def synthesize(text: str, notation: str = "auto", length_scale: float = 1.0):
@@ -93,6 +95,8 @@ def synthesize(text: str, notation: str = "auto", length_scale: float = 1.0):
 
     只支持土家语 Ye 拼音或带调 IPA，汉字会被忽略。同一句的时长是固定的，
     语速由 length_scale 控制；音频是 16 kHz 单声道 wav。
+    单次输入建议不超过 8 秒（约 30 个音节）；更长的文本会按标点自动切分，
+    逐段合成后拼接。
 
     Args:
         text: 要合成的文本，Ye 拼音（如 "hufnix davhar niev caif kax"）或带调 IPA（如 "xu21 ni21"）。
@@ -144,7 +148,11 @@ def build():
         gr.Markdown(
             "> 只支持土家语 Ye 拼音 / IPA，**汉字会被忽略**。"
             "同一句的时长是固定的；要调语速请用滑块。"
-            "模型为研究预览，正式使用前请由母语者校对。"
+            "模型为研究预览，正式使用前请由母语者校对。\n>\n"
+            "> 单次输入建议 **不超过 8 秒（约 30 个音节 / 15 个词）**。"
+            "更长的文本会按标点自动切分，逐段合成后再拼接（段间留 180 ms）。"
+            "切分只落在**词与词之间的空格**上，不会把单词拆开，"
+            "所以请用空格分词；连写的长串会被当成一个词而不切分。"
         )
 
         btn.click(_fmt, [txt, notation, length_scale], [out, status], api_name=False)
