@@ -49,7 +49,7 @@ audio is not distributed.
 | Long-text input | one call, drifted past ~8 s | **auto-split at punctuation / word boundaries** |
 | Python API | — | new `split_text()`, `synthesize(..., max_words=)` |
 
-`0.5.0a1` is yanked-equivalent in practice: use `0.5.0`.
+`0.5.0a1` is superseded — use the stable `0.5.0`. The alpha stays on PyPI for reproduction.
 
 ## What changed from v0.4
 
@@ -60,7 +60,7 @@ audio is not distributed.
 | Initialisation | fine-tune of v0.3 | from scratch |
 | Symbols | 41 | **40** (retroflex stop `ʈ` dropped) |
 | Validation mel loss | 0.4195 | 0.4413 (not comparable, different split) |
-| Duration on the 53-line test | 111–135 s depending on checkpoint | 124.7 s |
+| ONNX size | 63,350,962 B | 63,354,317 B |
 
 **The two validation losses are not comparable**: different split, different symbol table,
 different corpus construction. Lower is not claimed here.
