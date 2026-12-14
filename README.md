@@ -53,7 +53,16 @@ Text: corpus notation normalisation (`*loanword*2`, `bi2zi1ka3`, `A:` tags, syll
 `y`→`v`) → syllable split and initial/final parsing by **[tujia-nlp](https://github.com/ibaibing/TujiaNLP)**
 (`tujia_nlp.corpus`) → IPA (`z/c/s/r + i → ɿ`) → one tone token per syllable
 (unmarked syllables read as 21 = `T3`) → unknown symbols dropped and counted. IPA input
-skips the first two steps.
+skips the first two steps. Every IPA tone is parsed separately, including
+word-internal superscripts. An absent tone retains the T3 default. An explicit
+unknown tone raises `ValueError`. With a checkpoint inventory, an IPA syllable
+containing unsupported symbols is skipped as a unit, with each missing symbol
+counted in `n_unknown`. For example, `kã³⁵pi²¹` yields `k ã T2 p i T3`.
+Supply one word per whitespace-delimited unit to `tokenize_ipa`. The synthesis
+entry point splits sentences at punctuation before tokenization.
+In automatic mode, isolated digits 1–4 in romanized inputs such as `nga2`
+denote Ye tone classes. Two-digit contours such as `a21` select IPA.
+For ambiguous inputs set `notation` explicitly.
 
 Waveform: trim leading/trailing silence (−40 dBFS, 30 ms margin) → peak normalise to
 −1 dBFS → 10 ms fade. `--no-trim` keeps raw length; `--target-dbfs` changes the target.
