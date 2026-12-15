@@ -71,3 +71,30 @@ def test_word_internal_high_tone_with_no_unknown_symbols():
     tokens, count = tokenize("a⁵⁵pi²¹", id_map=MAP)
     assert count == 0
     assert tokens == ["a", "T1", "p", "i", "T3"]
+
+
+def test_punctuation_is_stripped_before_parsing():
+    assert tokenize_ipa("xu²¹，", MAP) == (["x", "u", "T3"], 0)
+    assert tokenize("kã³⁵pi²¹。", id_map=MAP) == (
+        ["k", "ã", "T2", "p", "i", "T3"],
+        0,
+    )
+
+
+def test_synthesize_reports_unknown_tone_instead_of_crashing(monkeypatch):
+    import tujia_tts.synth as synth
+
+    def boom(*args, **kwargs):
+        raise ValueError("cannot read tone '33'")
+
+    class DummySession:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def run(self, *args, **kwargs):
+            raise AssertionError("inference should not run for an unknown tone")
+
+    monkeypatch.setattr(synth, "tokenize", boom)
+    monkeypatch.setattr(synth.ort, "InferenceSession", DummySession)
+    with pytest.raises(ValueError, match="cannot read tone"):
+        synth.synthesize("a33")

@@ -108,6 +108,10 @@ def synthesize(text, onnx_path=DEFAULT_ONNX, voice_path=DEFAULT_VOICE,
     default 16 ≈ 32 syllables ≈ 7 s, the range the model was trained on) and
     stitched with a 180 ms gap. Pass ``max_words=0`` to send the text as one
     chunk, e.g. when it is known to be short.
+
+    Unknown symbols and unreadable tones are dropped and counted in
+    ``n_unknown`` instead of raising mid-synthesis; only a request with no
+    usable chunk at all raises.
     """
     with open(voice_path, encoding="utf-8") as f:
         cfg = json.load(f)
@@ -128,8 +132,16 @@ def synthesize(text, onnx_path=DEFAULT_ONNX, voice_path=DEFAULT_VOICE,
     ], dtype=np.float32)
 
     waves, n_bad, n_ids = [], 0, 0
+    first_err = None
     for chunk in chunks:
-        tokens, nb = tokenize(chunk, notation=notation, id_map=id_map)
+        try:
+            tokens, nb = tokenize(chunk, notation=notation, id_map=id_map)
+        except ValueError as exc:
+            # Unsupported tone (e.g. a33 outside the four-tone inventory): skip
+            # this chunk and count it instead of aborting the whole utterance.
+            n_bad += 1
+            first_err = first_err or str(exc)
+            continue
         # Symbols missing from the phoneme table (older inventories, stray
         # characters) are dropped and counted; otherwise to_ids would raise
         # KeyError and abort the whole synthesis.
@@ -152,7 +164,8 @@ def synthesize(text, onnx_path=DEFAULT_ONNX, voice_path=DEFAULT_VOICE,
         n_ids += len(ids)
 
     if not waves:
-        raise ValueError("no usable phonemes: input must be Ye pinyin "
+        detail = f"{first_err}; " if first_err else ""
+        raise ValueError(f"no usable phonemes: {detail}input must be Ye pinyin "
                          "(e.g. af gov diex caf) or toned IPA (e.g. a35 ko53); "
                          "Chinese characters, digits and punctuation are ignored")
     if len(waves) == 1:

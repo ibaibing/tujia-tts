@@ -18,6 +18,7 @@ Accepted input:
 from __future__ import annotations
 
 import re
+import unicodedata
 
 from tujia_nlp.corpus import (
     FINAL_TO_IPA,
@@ -150,6 +151,22 @@ def tokenize_ye(text: str):
     return toks, n_bad
 
 
+def _strip_ipa_noise(word: str) -> str:
+    """Drop punctuation and stray symbols from one IPA word.
+
+    ``tujia_nlp.syllable.clean_ipa`` also removes combining marks, which is what
+    broke nasalised vowels; tone contours must survive, so this keeps marks
+    (category ``M``), letters and Chao/superscript tone digits.
+    """
+    out = []
+    for ch in word:
+        if ch.isalpha() or unicodedata.category(ch).startswith("M"):
+            out.append(ch)
+        elif ch.isdigit() or ch in "⁰¹²³⁴⁵⁶⁷⁸⁹˥˦˧˨˩":
+            out.append(ch)
+    return "".join(out)
+
+
 def tokenize_ipa(text: str, id_map=None):
     """Toned IPA -> (tokens, unknown segment count).
 
@@ -163,7 +180,10 @@ def tokenize_ipa(text: str, id_map=None):
         raise RuntimeError(
             "IPA synthesis requires a tujia-nlp build with syllable.parse_ipa_word"
         )
-    for word in str(text).split():
+    for raw in str(text).split():
+        word = _strip_ipa_noise(raw)
+        if not word:
+            continue
         current = []
         for body, tone in syllable.parse_ipa_word(word, allow_unmarked=True):
             if id_map is not None:
