@@ -22,7 +22,7 @@ classifiers = [
 dependencies = [
   "onnxruntime>=1.16",
   "numpy>=1.21",
-  "tujia-nlp>=0.3",
+  "tujia-nlp>=0.5",
 ]
 
 [project.urls]
