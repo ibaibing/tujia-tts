@@ -24,8 +24,7 @@ from tujia_nlp.corpus import (
     INITIAL_TO_IPA,
     to_ipa as _ye_to_ipa_records,
 )
-from tujia_nlp.syllable import clean_ipa
-from tujia_nlp.tones import from_superscript
+from tujia_nlp import syllable
 
 PAD, BOS, EOS, SPACE = "_", "^", "$", " "
 
@@ -44,8 +43,6 @@ TONE_TO_TOKEN = {
     "v": "T4", "4": "T4", "53": "T4",
     "": "T3",
 }
-
-CHAO_LETTERS = {"˥": "5", "˦": "4", "˧": "3", "˨": "2", "˩": "1"}
 
 IPA_ONLY = set("ɕɣɿʈʂʰɛɤɲŋãẽĩũõəɨʧʤʦʣɔɪʊʏɯ")
 
@@ -89,7 +86,8 @@ def detect_notation(text: str) -> str:
     t = str(text)
     if any(ch in IPA_ONLY for ch in t):
         return "ipa"
-    if re.search(r"[0-9⁰¹²³⁴⁵⁶⁷⁸⁹˥˦˧˨˩]", t):
+    # Isolated 1–4 are Ye class numbers. Two-digit contours are IPA.
+    if re.search(r"[05-9]|[0-9]{2}|[⁰¹²³⁴⁵⁶⁷⁸⁹˥˦˧˨˩]", t):
         return "ipa"
     return "ye"
 
@@ -145,7 +143,7 @@ def tokenize_ye(text: str):
                 n_bad += 1
                 continue
             toks += list(INITIAL_TO_IPA.get(ini, "") + fin_ipa)
-            toks.append(TONE_TO_TOKEN.get(tone, "T3"))
+            toks.append(TONE_TO_TOKEN[tone])
         toks.append(SPACE)
     if toks and toks[-1] == SPACE:
         toks.pop()
@@ -153,44 +151,32 @@ def tokenize_ye(text: str):
 
 
 def tokenize_ipa(text: str, id_map=None):
-    """Toned IPA -> (token list, number of unrecognised symbols).
+    """Toned IPA -> (tokens, unknown segment count).
 
-    Tones may be written as superscripts (``xu²¹``), Chao letters (``xu˨˩``)
-    or ASCII digits (``xu21``); omitted tones become T3 (21). Syllables are cut at
-    tone marks and symbols are split per character, matching training.
+    Parse each tone in a word. Only a missing tone defaults to T3. An
+    unsupported contour raises ValueError. Skip a syllable with unsupported
+    segments as a unit, counting the missing symbols without leaving an
+    orphan tone or dropping only its vowel.
     """
     toks, n_bad = [], 0
+    if not hasattr(syllable, "parse_ipa_word"):
+        raise RuntimeError(
+            "IPA synthesis requires a tujia-nlp build with syllable.parse_ipa_word"
+        )
     for word in str(text).split():
-        w = word.translate(str.maketrans(CHAO_LETTERS))
-        m = re.search(r"[⁰¹²³⁴⁵⁶⁷⁸⁹]+$", w)
-        if m:                                # superscript tone -> ASCII via tujia-nlp
-            w = w[:m.start()] + from_superscript(m.group(0))
-        w = clean_ipa(w)
-        cur, tone = "", ""
-        pieces = []
-        for ch in w:
-            if ch.isdigit():
-                tone += ch
-            else:
-                if tone and cur:
-                    pieces.append((cur, tone))
-                    cur, tone = "", ""
-                cur += ch
-        if cur:
-            pieces.append((cur, tone))
-        if not pieces:
-            n_bad += 1
-            continue
-        for body, t in pieces:
-            for ch in body:
-                if id_map is not None and ch not in id_map:
-                    n_bad += 1
-                else:
-                    toks.append(ch)
-            toks.append(TONE_TO_TOKEN.get(t, "T3"))
-        toks.append(SPACE)
-    if toks and toks[-1] == SPACE:
-        toks.pop()
+        current = []
+        for body, tone in syllable.parse_ipa_word(word, allow_unmarked=True):
+            if id_map is not None:
+                missing = sum(ch not in id_map for ch in body)
+                if missing:
+                    n_bad += missing
+                    continue
+            current.extend(body)
+            current.append(TONE_TO_TOKEN[tone if tone is not None else ""])
+        if current:
+            if toks:
+                toks.append(SPACE)
+            toks.extend(current)
     return toks, n_bad
 
 
